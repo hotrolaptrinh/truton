@@ -1,6 +1,9 @@
 let db;
 let request = indexedDB.open("InventoryDB", 1);
 let pendingUpdates = [];
+let pendingTotals = {};
+let inventoryTable = null;
+let inventoryFiltersBound = false;
 request.onupgradeneeded = function (event) {
 	let db = event.target.result;
 	let store = db.createObjectStore("inventory", { keyPath: "id" });
@@ -8,6 +11,19 @@ request.onupgradeneeded = function (event) {
 	let historyStore = db.createObjectStore("history", { autoIncrement: true });
 };
 request.onsuccess = function (event) { db = event.target.result; };
+
+function resetPendingUpdates() {
+        pendingUpdates = [];
+        pendingTotals = {};
+}
+
+function addPendingUpdate(change) {
+        if (!change || typeof change.delta !== "number" || change.delta <= 0) {
+                return;
+        }
+        pendingUpdates.push(change);
+        pendingTotals[change.id] = (pendingTotals[change.id] || 0) + change.delta;
+}
 function importClipboard() {
 	let text = document.getElementById("clipboardInput").value;
 	let lines = text.split("\n");
@@ -42,106 +58,295 @@ function importClipboard() {
 		alert(`📌 Đã nhập thành công ${count} dòng dữ liệu!`);
 	};
 }
-function showInventory() {
-	document.getElementById("inventoryCheckInput").value = document.getElementById("inventoryCheckInput").value
-		.replaceAll('\t','');
-	let ids = document.getElementById("inventoryCheckInput").value
-		.split("\n")
-		.map(id => id.trim())
-		.filter(id => id);
-	let tx = db.transaction("inventory", "readonly");
-	let store = tx.objectStore("inventory");
-	let request = store.getAll();
-	request.onsuccess = function () {
-		let data = request.result;
-		if (ids.length > 0) {
-			data = data.filter(item => ids.includes(item.id));
-		}
-		let tableHTML = "<table border='1'><tr><th>ID</th><th>Batch</th><th>Code</th><th>Inventory</th><th>Unit</th></tr>";
-		data.forEach(item => {
-			tableHTML += `<tr><td>${item.id}</td><td>${item.batch}</td><td>${item.code}</td><td>${item.inventory}</td><td>${item.unit}</td></tr>`;
-		});
-		tableHTML += "</table>";
-		document.getElementById("inventoryList").innerHTML = tableHTML;
-	};
+function applyInventoryFilters() {
+        if (!inventoryTable) {
+                return;
+        }
+
+        let filters = [];
+        let batchValue = document.getElementById("searchBatch")?.value.trim();
+        let codeValue = document.getElementById("searchCode")?.value.trim();
+
+        if (batchValue) {
+                filters.push({ field: "batch", type: "like", value: batchValue });
+        }
+
+        if (codeValue) {
+                filters.push({ field: "code", type: "like", value: codeValue });
+        }
+
+        inventoryTable.setFilter(filters);
+}
+
+function bindInventoryFilterInputs() {
+        if (inventoryFiltersBound) {
+                return;
+        }
+
+        let batchInput = document.getElementById("searchBatch");
+        let codeInput = document.getElementById("searchCode");
+
+        if (batchInput) {
+                batchInput.addEventListener("input", applyInventoryFilters);
+        }
+
+        if (codeInput) {
+                codeInput.addEventListener("input", applyInventoryFilters);
+        }
+
+        inventoryFiltersBound = true;
+}
+
+function ensureInventoryTable() {
+        if (!inventoryTable) {
+                document.getElementById("inventoryList").innerHTML = "";
+                inventoryTable = new Tabulator("#inventoryList", {
+                        data: [],
+                        layout: "fitColumns",
+                        columns: [
+                                { title: "ID", field: "id" },
+                                { title: "Batch", field: "batch" },
+                                { title: "Code", field: "code" },
+                                { title: "Inventory", field: "inventory", hozAlign: "right" },
+                                { title: "Unit", field: "unit" }
+                        ]
+                });
+                bindInventoryFilterInputs();
+        }
+
+        return inventoryTable;
+}
+
+function fetchInventoryData() {
+        return new Promise((resolve, reject) => {
+                let tx = db.transaction("inventory", "readonly");
+                let store = tx.objectStore("inventory");
+                let request = store.getAll();
+
+                request.onsuccess = function () {
+                        resolve(request.result || []);
+                };
+
+                request.onerror = function (event) {
+                        reject(event.target.error);
+                };
+        });
+}
+
+async function showInventory() {
+        let inputElement = document.getElementById("inventoryCheckInput");
+        if (inputElement) {
+                inputElement.value = inputElement.value.replaceAll('\t','');
+        }
+
+        let ids = (inputElement?.value || "")
+                .split("\n")
+                .map(id => id.trim())
+                .filter(id => id);
+
+        try {
+                let data = await fetchInventoryData();
+                if (ids.length > 0) {
+                        let idSet = new Set(ids);
+                        data = data.filter(item => idSet.has(item.id));
+                }
+
+                let table = ensureInventoryTable();
+                let setDataResult = table.setData(data);
+                if (setDataResult && typeof setDataResult.then === "function") {
+                        await setDataResult;
+                }
+                applyInventoryFilters();
+        } catch (error) {
+                console.error("❌ Lỗi khi hiển thị tồn kho:", error);
+                alert("❌ Không thể tải dữ liệu tồn kho.");
+        }
 }
 function reduceStock() {
-	let text = document.getElementById("reduceStockInput").value;
-	text = text.replaceAll(".0","");
-	text = text.replace(/ +/g, "\t");
-	document.getElementById("reduceStockInput").value = text
-	let lines = text.split("\n");
-	let tx = db.transaction("inventory", "readonly");
-	let store = tx.objectStore("inventory");
-	let tableHTML = "<table border='1' id='table1'><tr><th>Code</th><th>Unit</th><th>Quantity</th><th>Batch</th><th>Space</th><th>Note</th></tr>";
-	pendingUpdates = [];
-	lines.forEach(line => {
-		let [code, unit, quantity] = line.split("\t").map(value => value.trim());
-		quantity = parseFloat(quantity);
-		let index = store.index("codeIndex");
-		let request = index.getAll(code);
-		request.onsuccess = function () {
-			let batches = request.result
-				.filter(item => item.inventory > 0)
-				.sort((a, b) => a.inventory - b.inventory);
-			let notEnoughStock = false;
-			for (let item of batches) {
-				if (quantity <= 0) break;
-				let tru_kho = Math.min(item.inventory, quantity);
-				item.inventory -= tru_kho;
-				quantity = (quantity - tru_kho).toFixed(1);
-				pendingUpdates.push(item);
-				tableHTML += `<tr><td>${item.code}</td><td>${item.unit}</td><td>${tru_kho}</td><td>${item.batch}</td><td>ALL</td><td></td></tr>`;
-			}
-			if (quantity > 0) {
-				notEnoughStock = true;
-				tableHTML += `<tr class="hdd"><td>${code}</td><td>-</td><td>${quantity}</td><td>-</td><td>-</td><td>⚠️ còn thiếu ${quantity}.</td></tr>`;
-			}
-			document.getElementById("reduceStockReview").innerHTML = tableHTML;
-		};
-	});
+        let text = document.getElementById("reduceStockInput").value;
+        text = text.replaceAll(".0","");
+        text = text.replace(/ +/g, "\t");
+        document.getElementById("reduceStockInput").value = text;
+        let lines = text.split("\n");
+        let tx = db.transaction("inventory", "readonly");
+        let store = tx.objectStore("inventory");
+        let tableHTML = "<table border='1' id='table1'><tr><th>Code</th><th>Unit</th><th>Quantity</th><th>Batch</th><th>Space</th><th>Note</th></tr>";
+        resetPendingUpdates();
+        lines.forEach(line => {
+                let [code, unit, quantity] = line.split("\t").map(value => value.trim());
+                quantity = parseFloat(quantity);
+                if (!code || isNaN(quantity) || quantity <= 0) {
+                        return;
+                }
+                let index = store.index("codeIndex");
+                let request = index.getAll(code);
+                request.onsuccess = function () {
+                        let batches = request.result
+                                .map(item => {
+                                        let deducted = pendingTotals[item.id] || 0;
+                                        let available = item.inventory - deducted;
+                                        return { ...item, available: available > 0 ? available : 0 };
+                                })
+                                .filter(item => item.available > 0)
+                                .sort((a, b) => a.available - b.available);
+
+                        let remaining = quantity;
+                        for (let item of batches) {
+                                if (remaining <= 0) break;
+                                let tru_kho = Math.min(item.available, remaining);
+                                if (tru_kho <= 0) continue;
+                                addPendingUpdate({
+                                        id: item.id,
+                                        code: item.code,
+                                        batch: item.batch,
+                                        unit: item.unit,
+                                        delta: tru_kho
+                                });
+                                remaining -= tru_kho;
+                                tableHTML += `<tr><td>${item.code}</td><td>${item.unit}</td><td>${tru_kho}</td><td>${item.batch}</td><td>ALL</td><td></td></tr>`;
+                        }
+                        if (remaining > 0) {
+                                let shortage = remaining.toFixed(1);
+                                tableHTML += `<tr class="hdd"><td>${code}</td><td>-</td><td>${shortage}</td><td>-</td><td>-</td><td>⚠️ còn thiếu ${shortage}.</td></tr>`;
+                        }
+                        document.getElementById("reduceStockReview").innerHTML = tableHTML;
+                };
+        });
 }
 function confirmReduceStock() {
-	let tx = db.transaction(["inventory", "history"], "readwrite");
-	let inventoryStore = tx.objectStore("inventory");
-	let historyStore = tx.objectStore("history");
-	pendingUpdates.forEach(item => inventoryStore.put(item));
-	let clearRequest = historyStore.clear();
-	clearRequest.onsuccess = function () {
-		console.log("✅ Lịch sử đã được xóa trước khi cập nhật mới.");
-		historyStore.add({
-			timestamp: new Date().toLocaleString(),
-			changes: pendingUpdates.map(item => ({ id: item.id, quantity: item.inventory }))
-		});
-	};
-	clearRequest.onerror = function () {
-		console.error("❌ Lỗi khi xóa lịch sử.");
-	};
+        if (!Array.isArray(pendingUpdates) || pendingUpdates.length === 0) {
+                alert("⚠️ Không có dữ liệu cập nhật tồn kho.");
+                return;
+        }
+
+        let aggregated = {};
+        pendingUpdates.forEach(change => {
+                if (!aggregated[change.id]) {
+                        aggregated[change.id] = { ...change };
+                } else {
+                        aggregated[change.id].delta += change.delta;
+                }
+        });
+
+        let tx = db.transaction(["inventory"], "readwrite");
+        let inventoryStore = tx.objectStore("inventory");
+        let changesForHistory = [];
+
+        Object.values(aggregated).forEach(change => {
+                let request = inventoryStore.get(change.id);
+                request.onsuccess = function () {
+                        let item = request.result;
+                        if (!item) {
+                                console.warn(`⚠️ Không tìm thấy dữ liệu cho ID: ${change.id}`);
+                                return;
+                        }
+
+                        let applied = Math.min(item.inventory, change.delta);
+                        if (applied < change.delta) {
+                                console.warn(`⚠️ Tồn kho thực tế ít hơn dự kiến cho ${change.id}.`);
+                        }
+
+                        if (applied === 0) {
+                                return;
+                        }
+
+                        item.inventory = item.inventory - applied;
+                        inventoryStore.put(item);
+                        changesForHistory.push({
+                                id: change.id,
+                                code: change.code,
+                                batch: change.batch,
+                                unit: change.unit,
+                                delta: applied
+                        });
+                };
+                request.onerror = function (event) {
+                        console.error("❌ Lỗi khi truy vấn dữ liệu tồn kho:", event.target.error);
+                };
+        });
+
+        tx.oncomplete = function () {
+                if (changesForHistory.length === 0) {
+                        alert("⚠️ Không có thay đổi nào được áp dụng.");
+                        resetPendingUpdates();
+                        return;
+                }
+
+                let historyTx = db.transaction("history", "readwrite");
+                let historyStore = historyTx.objectStore("history");
+                historyStore.add({
+                        timestamp: new Date().toLocaleString(),
+                        changes: changesForHistory
+                });
+
+                historyTx.oncomplete = function () {
+                        alert("✅ Đã cập nhật tồn kho thành công.");
+                };
+
+                historyTx.onerror = function (event) {
+                        console.error("❌ Lỗi khi ghi lịch sử:", event.target.error);
+                        alert("❌ Ghi lịch sử thất bại, nhưng tồn kho đã được cập nhật.");
+                };
+
+                resetPendingUpdates();
+        };
+
+        tx.onerror = function (event) {
+                console.error("❌ Lỗi giao dịch:", event.target.error);
+                alert("❌ Giao dịch cập nhật kho thất bại.");
+        };
 }
 function undoUpdate() {
-	let tx = db.transaction("history", "readonly");
-	let historyStore = tx.objectStore("history");
-	let request = historyStore.getAll();
-	request.onsuccess = function () {
-		let data = request.result;
-		if (data.length === 0) {
-			alert("⚠️ Không có lịch sử để hoàn tác!");
-			return;
-		}
-		let lastHistoryEntry = data[data.length - 1];
-		let tx = db.transaction("inventory", "readwrite");
-		let inventoryStore = tx.objectStore("inventory");
-		lastHistoryEntry.changes.forEach(change => {
-			let request = inventoryStore.get(change.id);
-			
-			request.onsuccess = function () {
-				let item = request.result;
-				item.inventory += change.quantity;
-				inventoryStore.put(item);
-			};
-		});
-		alert("🔄 Đã hoàn tác cập nhật!");
-	};
+        let historyTx = db.transaction("history", "readonly");
+        let historyStore = historyTx.objectStore("history");
+        let cursorRequest = historyStore.openCursor(null, "prev");
+
+        cursorRequest.onsuccess = function () {
+                let cursor = cursorRequest.result;
+                if (!cursor) {
+                        alert("⚠️ Không có lịch sử để hoàn tác!");
+                        return;
+                }
+
+                let lastHistoryEntry = cursor.value;
+                let entryKey = cursor.key;
+                let inventoryTx = db.transaction("inventory", "readwrite");
+                let inventoryStore = inventoryTx.objectStore("inventory");
+
+                lastHistoryEntry.changes.forEach(change => {
+                        let request = inventoryStore.get(change.id);
+                        request.onsuccess = function () {
+                                let item = request.result;
+                                if (!item) {
+                                        console.warn(`⚠️ Không tìm thấy dữ liệu để hoàn tác cho ID: ${change.id}`);
+                                        return;
+                                }
+
+                                let delta = typeof change.delta === "number" ? change.delta : 0;
+                                item.inventory += delta;
+                                inventoryStore.put(item);
+                        };
+                        request.onerror = function (event) {
+                                console.error("❌ Lỗi khi truy vấn dữ liệu để hoàn tác:", event.target.error);
+                        };
+                });
+
+                inventoryTx.oncomplete = function () {
+                        let deleteTx = db.transaction("history", "readwrite");
+                        deleteTx.objectStore("history").delete(entryKey);
+                        deleteTx.oncomplete = function () {
+                                alert("🔄 Đã hoàn tác cập nhật!");
+                        };
+                        deleteTx.onerror = function (event) {
+                                console.error("❌ Lỗi khi xóa lịch sử sau khi hoàn tác:", event.target.error);
+                                alert("⚠️ Đã hoàn tác tồn kho nhưng không thể xóa lịch sử.");
+                        };
+                };
+        };
+
+        cursorRequest.onerror = function (event) {
+                console.error("❌ Lỗi khi truy vấn lịch sử:", event.target.error);
+        };
 }
 
 function showHistory() {
@@ -151,16 +356,16 @@ function showHistory() {
 
     request.onsuccess = function () {
         let data = request.result.slice(-10); // Lấy 10 bản ghi cuối
-        let tableHTML = "<table border='1'><tr><th>Thời gian</th><th>ID</th><th>Batch</th><th>Code</th><th>Số lượng tồn còn lại</th></tr>";
+        let tableHTML = "<table border='1'><tr><th>Thời gian</th><th>ID</th><th>Batch</th><th>Code</th><th>Số lượng điều chỉnh</th></tr>";
 
         data.forEach(entry => {
             entry.changes.forEach(item => {
                 tableHTML += `<tr>
                     <td>${entry.timestamp}</td>
                     <td>${item.id}</td>
-                    <td>${item.id.slice(0, item.id.length - item.code.length)}</td>
+                    <td>${item.batch || item.id.slice(0, item.id.length - item.code.length)}</td>
                     <td>${item.code}</td>
-                    <td>${item.quantity}</td>
+                    <td>${item.delta}</td>
                 </tr>`;
             });
         });
@@ -172,8 +377,8 @@ function showHistory() {
 
 function deleteDB() {
 	let deleteRequest = indexedDB.deleteDatabase("InventoryDB");
-	deleteRequest.onsuccess = function () {
-		console.log("✅ Database InventoryDB2 đã được xóa thành công.");
+        deleteRequest.onsuccess = function () {
+                console.log("✅ Database InventoryDB đã được xóa thành công.");
 		let request = indexedDB.open("InventoryDB", 1);
 		request.onupgradeneeded = function (event) {
 			let db = event.target.result;
@@ -182,7 +387,7 @@ function deleteDB() {
 		};
 		request.onsuccess = function (event) {
 			db = event.target.result;
-			console.log("✅ Database InventoryDB2 đã được tạo lại.");
+                        console.log("✅ Database InventoryDB đã được tạo lại.");
 		};
 	};
 	deleteRequest.onerror = function () {
@@ -349,7 +554,7 @@ async function reduceStockByLineChunks(n) {
     }
 
     let danhSach = duLieu.map(row => ({ ...row, used: false }));
-    pendingUpdates = [];
+    resetPendingUpdates();
     let grouped = {}; // key = code|batch
 
     function handleNextBatch() {
@@ -375,24 +580,28 @@ async function reduceStockByLineChunks(n) {
 
             req.onsuccess = function () {
                 let batches = req.result.map(item => {
-                    // ✅ Sửa lỗi: lấy bản cập nhật mới nhất nếu có
-                    for (let i = pendingUpdates.length - 1; i >= 0; i--) {
-                        if (pendingUpdates[i].id === item.id) {
-                            return { ...pendingUpdates[i] };
-                        }
-                    }
-                    return { ...item };
-                }).filter(i => i.inventory > 0)
-                  .sort((a, b) => a.inventory - b.inventory);
+                    let deducted = pendingTotals[item.id] || 0;
+                    let available = item.inventory - deducted;
+                    return { ...item, available: available > 0 ? available : 0 };
+                }).filter(i => i.available > 0)
+                  .sort((a, b) => a.available - b.available);
 
                 let remaining = quantity;
 
                 for (let item of batches) {
                     if (remaining <= 0) break;
 
-                    let trutam = Math.min(item.inventory, remaining);
-                    let updatedItem = { ...item, inventory: item.inventory - trutam };
-                    pendingUpdates.push(updatedItem);
+                    let trutam = Math.min(item.available, remaining);
+                    if (trutam <= 0) {
+                        continue;
+                    }
+                    addPendingUpdate({
+                        id: item.id,
+                        code: item.code,
+                        batch: item.batch,
+                        unit: item.unit,
+                        delta: trutam
+                    });
                     remaining -= trutam;
 
                     // Gom nhóm theo code + batch
@@ -567,10 +776,12 @@ function deductInventoryFromClipboardTab7() {
             }
 
             if (record.inventory < qty) {
-				record.inventory = 0;
-				store.put(record);
-				resultLog.push(`✅ Đã trừ ${record.inventory} khỏi ${batch} ${code} (còn lại: ${record.inventory})`);
-				countSuccess++;
+                                let deducted = record.inventory;
+                                record.inventory = 0;
+                                store.put(record);
+                                let shortage = qty - deducted;
+                                resultLog.push(`✅ Đã trừ ${deducted} khỏi ${batch} ${code} (còn lại: 0${shortage > 0 ? ", thiếu " + shortage : ""})`);
+                                countSuccess++;
                 return;
             }
 
