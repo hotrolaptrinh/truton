@@ -1,0 +1,150 @@
+body {
+    font-family: Arial, sans-serif;
+    background-color: #f4f4f4;
+    padding: 20px;
+}
+
+.container {
+    max-width: 1500px;
+    margin: auto;
+    background: #fff;
+    padding: 20px;
+    border-radius: 10px;
+    box-shadow: 0px 0px 10px rgba(0, 0, 0, 0.2);
+}
+
+h2 {
+    display: inline-block;
+    margin-right: 15px;
+    color: #5a5a5a;
+    font-weight: bold;
+}
+
+button {
+    padding: 8px 15px;
+    border: none;
+    background: #dee2e6;
+    color: #333;
+    font-size: 16px;
+    cursor: pointer;
+    border-radius: 5px;
+}
+
+button:hover {
+    background: #ced4da;
+}
+
+textarea {
+    width: 100%;
+    min-height: 660px;
+    font-size: 16px;
+    padding: 10px;
+    border: 1px solid #ccc;
+    border-radius: 5px;
+    outline: none;
+}
+
+th {
+    background-color: #dee2e6;
+}
+
+.tab-buttons {
+    text-align: center;
+    margin-bottom: 0px;
+}
+
+.tab-buttons button {
+    margin: 5px;
+}
+
+.tab {
+    display: none;
+    padding: 15px;
+    background: white;
+    border-radius: 10px;
+}
+
+.active {
+    display: block;
+}
+
+table {
+    width: 100%;
+    border-collapse: collapse;
+    /* Gộp viền */
+}
+
+th,
+td {
+    border: 1px solid #ddd;
+    /* Viền 1px nhẹ */
+    padding: 10px;
+    text-align: left;
+}
+
+table tr:hover {
+    background-color: #f1f1f1;
+    /* Màu nền khi hover */
+}
+
+#reduceStockInput {
+    min-width: 250PX;
+}
+
+#reduceStockReview,
+#inventoryList {
+    min-width: 250PX;
+    height: 680px;
+    overflow: auto;
+}
+
+button:disabled {
+    background: #bbb;
+}
+
+/* Căn chỉnh input để mỗi ô nằm trên một dòng */
+input {
+    width: auto;
+    padding: 8px;
+    margin-bottom: 10px;
+    /* Tạo khoảng cách giữa các ô */
+    border: 1px solid #ccc;
+    /* Viền nhẹ */
+    border-radius: 5px;
+}
+
+/* Bỏ viền outline khi focus */
+input:focus {
+    outline: none;
+    /* Xóa viền khi click vào */
+    border-color: #007bff;
+    /* Thêm hiệu ứng màu viền khi focus */
+}
+
+tbody tr td:first-child::before {
+    font-size: x-small;
+    counter-increment: rowNumber;
+    content: counter(rowNumber);
+    display: inline-block;
+    width: 30px;
+    text-align: center;
+    color: #333;
+}
+
+tbody {
+    counter-reset: rowNumber;
+}
+table { border-collapse: collapse; width: 100%; }
+th, td { border: 1px solid #ccc; padding: 8px; }
+th { background-color: #eee; }
+.gray { background-color: rgb(207, 225, 238); }
+
+
+/* không select text cột note */
+#table2 td:nth-child(6),
+#table2 th:nth-child(6) {
+  user-select: none;
+  -webkit-user-select: none;
+  -moz-user-select: none;
+  -ms-user-select: none;
+}

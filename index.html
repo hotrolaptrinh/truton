@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <title>Quản lý Tồn Kho Offline</title>
+    <link rel="stylesheet" href="inventory.css">
+    <link href="tabulator-master/dist/css/tabulator.min.css" rel="stylesheet">
+    <script type="text/javascript" src="tabulator-master/dist/js/tabulator.min.js"></script>
+</head>
+<body>
+    <div class="container">
+        <div class="tab-buttons">
+            <button onclick="switchTab('tab1')">Nhập Dữ Liệu</button>
+            <button onclick="switchTab('tab2')">Trừ Tồn Kho</button>
+            <button onclick="switchTab('tab3')">Tạo Code</button>
+            <button onclick="switchTab('tab4')">Xem Tồn Kho</button>
+            <button onclick="switchTab('tab5')">Trừ từ file</button>
+            <button onclick="switchTab('tab6')">Replace</button>
+            <button onclick="switchTab('tab7')">Trừ RJ</button>
+            <button onclick="switchTab('tab8')">Thiếu theo PO</button>
+
+        </div>
+
+        <div id="tab1" class="tab active">
+            <h2>Nhập dữ liệu</h2> <button onclick="importClipboard()">Nhập</button>
+            <textarea id="clipboardInput" placeholder="batch    code   unit    quantity"></textarea>
+        </div>
+
+        <div id="tab2" class="tab">
+            <h2>Trừ tồn kho</h2> <button onclick="pasteClipboard()">Dán</button>
+            <button onclick="copyTableData('#table1')" style="margin-left: 20px;" id="copy">Copy</button>
+            <button onclick="copyUpdate('#table1')" style="margin-left: 20px;" id="copyUpdate">Copy & Cập nhật</button>
+            <button onclick="undoUpdate()" style="margin-left: 20px;" id="undoUpdate" disabled>Hoàn tác</button>
+            <div style="display: flex; gap: 30px;">
+                <div style=" flex: 1">
+                    <textarea id="reduceStockInput" placeholder="code   unit    quantity"></textarea>
+                </div>
+                <div id="reduceStockReview" style=" flex: 2"></div>
+            </div>
+        </div>
+
+        <div id="tab3" class="tab">
+            <h2>Tạo danh sách mã</h2>
+            <div style="display: flex; gap: 30px;">
+                <div style="flex: 1; display: flex; gap: 20px; flex-direction: column;">
+                    <div>
+                        <label for="txtcode">Nhập Code:</label>
+                        <input id="txtcode" type="text" placeholder="Mã chính (VD: 3040108949)"/>
+                    </div>
+                    <div>
+                        <label for="txtstart">Nhập Số bắt đầu:</label>
+                        <input id="txtstart" type="number" placeholder="Bắt đầu (VD: 3)"/>
+                    </div>
+                    <div>
+                        <label for="txtend">Nhập Số cuối:</label>
+                        <input id="txtend" type="number" placeholder="Kết thúc (VD: 17)"/>
+                    </div>
+                    <div>
+                        <label for="txtstep">Nhập bước:</label>
+                        <input id="txtstep" type="number" step="0.1" placeholder="Bước nhảy (VD: 0.5)"/>
+                    </div>
+                    <div>
+                        <label for="txtprefix">Nhập hậu tố:</label>
+                        <input id="txtprefix" type="text" placeholder="Hậu tố (VD: '')"/>
+                    </div>
+                    <button onclick="TaoCode()">Tạo danh sách</button>
+                </div>
+                <textarea id="outtaocode" style="flex: 1; height: 300px;" placeholder="ket qua"></textarea>
+            </div>
+        </div>
+
+        <div id="tab4" class="tab">
+            <h2>Kiểm tra tồn kho</h2>
+            <button onclick="showInventory()">Xem tồn kho</button>
+            <button onclick="deleteZeroInventory()">Xóa hết tồn</button>
+            <div style="display: flex; gap: 30px;">
+                <div style=" flex: 1">
+                    <textarea id="inventoryCheckInput" placeholder="Nhập ID (mỗi ID một dòng)..."></textarea>
+                </div>
+                <div style=" flex: 2">
+                    <input type="text" id="searchBatch" placeholder="Tìm Batch">
+                    <input type="text" id="searchCode" placeholder="Tìm Code">
+                    <div id="inventoryList">
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div id="tab5" class="tab">
+            <h2>Trừ tồn kho từ file</h2>
+            <button onclick="reduceStockByLineChunks(25)">Load dữ liệu (Shift + S)</button>
+            <button onclick="copyTableData('#table2')" style="margin-left: 20px;" id="copy">Copy (Shift + C)</button>
+            <button onclick="copyUpdate('#table2')" style="margin-left: 20px;" id="copyUpdateFile" disabled>Copy & Cập nhật</button>
+            <button onclick="copyNoteColumn()" style="margin-left: 20px;">Copy Note (Shift + D)</button>
+            <button onclick="undoUpdate()" style="margin-left: 20px;" id="undoUpdateFile">Hoàn tác</button>
+            <span id="LoadStatus" style="color:red; font-weight: bold"></span>
+            <div id="reduceStockFromFileReview"></div>
+        </div>
+
+        <div id="tab6" class="tab">
+            <h2>Replace</h2>
+            <button onclick="replace('\t','')">\t</button>
+            <button onclick="replace('\s','\t')">\s</button>
+            <div id="reduceStockFromFileReview"></div>
+        </div>
+        <div id="tab7" class="tab">
+            <h2>Trừ RJ</h2>
+            <div style="display: flex; gap: 30px;">
+                <div>
+                    <p>📋 Nhập mỗi dòng theo định dạng: <code>id[TAB]số lượng cần trừ</code></p>
+                    <textarea id="deductClipboardInput" placeholder="6000419525306011016569 25" style="width: 100%; height: 200px;"></textarea>
+                    <br><br>
+                    <button onclick="deductInventoryFromClipboardTab7()" style="background-color: #f44336; color: white;">Thực hiện trừ tồn kho</button>
+                </div>
+                <div>
+                    <pre id="deductClipboardResult" style="margin-top: 20px; background: #f9f9f9; padding: 10px; border: 1px solid #ccc;"></pre>
+                </div>
+            </div>
+        </div>
+
+        <div id="tab8" class="tab">
+            <h2>Kiểm tra thiếu tồn theo PO</h2>
+            <div style="display: flex; gap: 30px;">
+                <div style=" flex: 1">
+                    <textarea id="missingCheckInput" placeholder="PO    CODE    QTY" style="width: 100%; height: 200px;"></textarea>
+                    <button onclick="checkMissingInventory()">Kiểm tra</button>
+                    <button onclick="groupPOCodeLines()">Gộp theo PO + Code</button>
+
+                </div>
+                <div style=" flex: 2">
+                    <div id="missingCheckResult"></div>
+                </div>
+            </div>
+        </div>
+
+    </div>
+</body>
+<script src="inventory.js"></script>
+<script>
+    function switchTab(tabId) {
+        let tabs = document.querySelectorAll('.tab');
+        tabs.forEach(tab => tab.classList.remove('active'));
+
+        document.getElementById(tabId).classList.add('active');
+    }
+</script>
+</html>
